@@ -1,0 +1,304 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  width: 100%; height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  user-select: none;
+}
+
+.pet {
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%; height: 100%;
+  cursor: grab;
+}
+.pet:active { cursor: grabbing; }
+
+/* 地面影子：随身体起伏缩放变淡 */
+.shadow {
+  position: absolute;
+  left: 50%; bottom: 4px;
+  transform: translateX(-50%);
+  width: 130px; height: 20px;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,0.38) 0%, rgba(0,0,0,0) 72%);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: shadowIdle 3.6s ease-in-out infinite;
+}
+@keyframes shadowIdle {
+  0%,100% { opacity: .8;  transform: translateX(-50%) scale(1); }
+  50%     { opacity: .95; transform: translateX(-50%) scale(1.05); }
+}
+.pet.walking .shadow { animation: shadowWalk 0.36s ease-in-out infinite; }
+@keyframes shadowWalk {
+  0%,100% { opacity: .9;  transform: translateX(-50%) scale(1); }
+  25%     { opacity: .5;  transform: translateX(-50%) scale(0.78); }
+  50%     { opacity: .9;  transform: translateX(-50%) scale(1); }
+  75%     { opacity: .5;  transform: translateX(-50%) scale(0.78); }
+}
+
+/* stage 层：只负责左右转向 scaleX，与身体动画解耦，转向带平滑过渡 */
+.pet-stage {
+  position: absolute;
+  left: 0; right: 0; bottom: 6px;
+  text-align: center;
+  transition: transform 0.42s cubic-bezier(.4, 0, .2, 1);
+  will-change: transform;
+}
+.pet-stage.facing-left { transform: scaleX(-1); }
+
+#pet-img {
+  display: inline-block;
+  width: 84%;
+  max-height: 300px;
+  object-fit: contain;
+  -webkit-user-drag: none;
+  pointer-events: auto;
+  filter: drop-shadow(0 4px 8px rgba(0,0,0,0.18));
+  transform-origin: 50% 92%;
+}
+/* 所有身体动画统一作用在 #pet-img 上，由 renderer 单一出口切换 class，避免互相覆盖 */
+#pet-img.breath   { animation: breath 3.6s ease-in-out infinite; }
+#pet-img.walk-bob { animation: walkBob 0.36s ease-in-out infinite; }
+#pet-img.bounce   { animation: bounce 0.5s ease; }
+#pet-img.shake    { animation: shake 0.5s ease; }
+#pet-img.happy    { animation: happy 0.6s ease; }
+#pet-img.twitch   { animation: twitch 0.7s ease; }
+
+@keyframes breath {
+  0%,100% { transform: translateY(0); }
+  50%     { transform: translateY(-3px); }
+}
+@keyframes walkBob {
+  0%   { transform: translateY(0) rotate(0deg); }
+  25%  { transform: translateY(-7px) rotate(-2.5deg); }
+  50%  { transform: translateY(0) rotate(0deg); }
+  75%  { transform: translateY(-7px) rotate(2.5deg); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+@keyframes bounce {
+  0%,100% { transform: translateY(0) scale(1); }
+  30%     { transform: translateY(-14px) scale(1.04); }
+  60%     { transform: translateY(-4px) scale(0.99); }
+}
+@keyframes shake {
+  0%,100% { transform: rotate(0); }
+  25%     { transform: rotate(-6deg); }
+  75%     { transform: rotate(6deg); }
+}
+@keyframes happy {
+  0%,100% { transform: scale(1); }
+  50%     { transform: scale(1.08); }
+}
+@keyframes twitch {
+  0%,100% { transform: rotate(0); }
+  30%     { transform: rotate(-5deg); }
+  60%     { transform: rotate(4deg); }
+}
+
+/* 悬停操作按钮 */
+.actions {
+  position: absolute;
+  top: 4px; left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  display: flex; gap: 6px;
+  opacity: 0;
+  transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none;
+}
+.pet:hover .actions { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+.act-btn {
+  width: 32px; height: 32px; border-radius: 50%;
+  border: none; cursor: pointer;
+  background: rgba(255,255,255,0.92);
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+  font-size: 16px; line-height: 1;
+  transition: transform 0.15s;
+}
+.act-btn:hover { transform: scale(1.15); background: #fff; }
+
+/* 台词气泡 */
+.bubble {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(250px, calc(100% - 24px));
+  padding: 8px 14px;
+  background: #fff;
+  border-radius: 14px;
+  font-size: 14px; line-height: 1.4;
+  color: #333;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+  white-space: pre-wrap;
+  z-index: 50;
+  animation: pop 0.25s ease;
+}
+.bubble::after {
+  content: ""; position: absolute;
+  bottom: -7px; left: 50%; transform: translateX(-50%) rotate(45deg);
+  width: 12px; height: 12px; background: #fff;
+}
+@keyframes pop { from { opacity: 0; transform: translateX(-50%) scale(0.8); } to { opacity: 1; transform: translateX(-50%) scale(1); } }
+
+/* 好感度 */
+.affection {
+  position: absolute; top: 8px; right: 8px;
+  display: flex; align-items: center; gap: 6px;
+  background: rgba(255,255,255,0.85);
+  padding: 3px 8px; border-radius: 10px;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+  font-size: 11px;
+  pointer-events: none;
+}
+.aff-bar { width: 70px; height: 8px; background: #eee; border-radius: 4px; overflow: hidden; }
+.aff-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #7ec8ff, #4f8cff); transition: width 0.4s; }
+.aff-text { color: #555; white-space: nowrap; }
+
+.hidden { display: none !important; }
+
+/* 对话面板（left/top/width/height 运行时由 renderer 按实测视口写成内联 px，这里仅兜底） */
+.chat-panel {
+  position: absolute; left: 8px; top: 12px;
+  width: 244px; height: 336px;
+  background: #fff; border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.3);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+  z-index: 60;
+  transition: height 0.18s ease;
+}
+.chat-head, .settings-head {
+  background: linear-gradient(90deg, #6bb6ff, #4f8cff);
+  color: #fff; padding: 8px 12px;
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 13px; font-weight: bold;
+  min-width: 0;
+}
+.chat-head > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x { background: none; border: none; color: #fff; font-size: 20px; cursor: pointer; line-height: 1; }
+.chat-log { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 85%; padding: 6px 10px; border-radius: 10px; line-height: 1.4; word-break: break-word; white-space: pre-line; }
+.msg.me { background: #4f8cff; color: #fff; align-self: flex-end; }
+.msg.lumi { background: #eef5ff; color: #333; align-self: flex-start; }
+.msg.sys { background: #fff3e0; color: #b26a00; align-self: center; font-size: 11px; }
+.chat-input-row { display: flex; gap: 6px; padding: 8px; border-top: 1px solid #eee; flex-shrink: 0; min-width: 0; }
+.chat-input-row input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid #ddd; border-radius: 8px; outline: none; font-size: 13px; }
+.chat-input-row button { padding: 6px 12px; border: none; background: #4f8cff; color: #fff; border-radius: 8px; cursor: pointer; }
+
+/* 粘贴图片预览区 */
+.img-preview { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 0; flex-shrink: 0; }
+.prev-thumb { position: relative; width: 48px; height: 48px; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
+.prev-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.prev-x { position: absolute; top: 0; right: 0; width: 16px; height: 16px; border: none; border-radius: 0 0 0 6px; background: rgba(0,0,0,0.55); color: #fff; font-size: 12px; line-height: 14px; cursor: pointer; padding: 0; }
+.chat-hint { padding: 2px 10px 8px; font-size: 10px; color: #999; line-height: 1.4; flex-shrink: 0; }
+
+/* 聊天面板：标题栏可拖动；缩小/还原按钮 */
+.chat-head { cursor: move; }
+.chat-head-actions { display: flex; gap: 2px; align-items: center; }
+.head-icon-btn { background: none; border: none; color: #fff; font-size: 16px; cursor: pointer; line-height: 1; padding: 0 3px; opacity: .85; font-weight: bold; }
+.head-icon-btn:hover { opacity: 1; }
+/* 右下角自由缩放手柄 */
+.chat-resize {
+  position: absolute;
+  right: 0; bottom: 0;
+  width: 18px; height: 18px;
+  cursor: nwse-resize;
+  z-index: 6;
+}
+.chat-resize::after {
+  content: "";
+  position: absolute;
+  right: 3px; bottom: 3px;
+  width: 9px; height: 9px;
+  border-right: 2px solid #a9c2e4;
+  border-bottom: 2px solid #a9c2e4;
+  border-radius: 0 0 3px 0;
+}
+.chat-resize:hover::after { border-color: #4f8cff; }
+.chat-panel.resizing { transition: none; }
+/* 缩小档时隐藏提示与缩放手柄，避免遮挡 */
+.chat-panel.mini .chat-hint { display: none; }
+.chat-panel.mini .chat-resize { display: none; }
+/* 聊天记录里的图片 */
+.msg-img { max-width: 100%; max-height: 180px; border-radius: 8px; margin-bottom: 4px; cursor: pointer; display: block; }
+
+/* 设置面板 */
+.settings {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  width: min(300px, calc(100% - 16px)); background: #fff; border-radius: 14px;
+  box-shadow: 0 8px 28px rgba(0,0,0,0.3); padding-bottom: 10px;
+}
+.settings label { display: block; padding: 8px 12px 0; font-size: 12px; color: #555; }
+.settings input { width: 100%; margin-top: 3px; padding: 6px 8px; border: 1px solid #ddd; border-radius: 8px; font-size: 13px; outline: none; }
+.row { display: flex; gap: 6px; padding: 12px; flex-wrap: wrap; }
+.row button { padding: 6px 10px; border: none; background: #4f8cff; color: #fff; border-radius: 8px; cursor: pointer; font-size: 12px; }
+#cfg-quit { background: #ff6b6b; }
+.hint { padding: 0 12px; font-size: 10px; color: #999; line-height: 1.5; }
+
+/* 设置：可滚动主体 */
+.settings-body { max-height: 330px; overflow-y: auto; }
+.providers-label { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px 4px; font-size: 12px; color: #555; }
+.mini-btn { border: 1px solid #4f8cff; background: #fff; color: #4f8cff; border-radius: 8px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.mini-btn:hover { background: #4f8cff; color: #fff; }
+
+/* 模型列表 */
+.provider-list { padding: 0 8px; }
+.provider-row { display: flex; align-items: center; gap: 8px; padding: 8px; margin: 4px 0; border-radius: 10px; background: #f5f8ff; border: 1px solid transparent; cursor: pointer; }
+.provider-row.active { background: #e8f1ff; border-color: #4f8cff; }
+.provider-row.active .pv-dot { background: #4f8cff; }
+.pv-dot { width: 10px; height: 10px; border-radius: 50%; background: #ccc; flex-shrink: 0; }
+.pv-info { flex: 1; min-width: 0; }
+.pv-name { font-size: 13px; color: #333; font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-meta { font-size: 10px; color: #999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-edit, .pv-del { border: none; background: none; cursor: pointer; font-size: 14px; padding: 2px 4px; border-radius: 4px; }
+.pv-edit:hover { background: #e3efff; }
+.pv-del:hover { background: #ffe3e3; }
+.provider-form { padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; background: #fafbff; border-top: 1px solid #eee; border-bottom: 1px solid #eee; }
+.provider-form input, .provider-form select { width: 100%; padding: 6px 8px; border: 1px solid #ddd; border-radius: 8px; font-size: 12px; outline: none; }
+
+/* 聊天框文件按钮 */
+.file-btn { border: 1px solid #ddd; background: #fff; border-radius: 8px; padding: 0 10px; font-size: 16px; cursor: pointer; }
+.file-btn:hover { background: #eef5ff; border-color: #4f8cff; }
+
+/* 通用弹窗 */
+.modal { position: absolute; inset: 0; background: rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; z-index: 80; }
+.modal-box { width: min(280px, calc(100% - 24px)); background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 8px 28px rgba(0,0,0,0.35); }
+.modal-title { font-size: 14px; font-weight: bold; color: #333; margin-bottom: 8px; }
+.tr-file-info { font-size: 12px; color: #666; background: #f5f8ff; border-radius: 8px; padding: 6px 8px; margin-bottom: 10px; word-break: break-all; }
+.tr-label { font-size: 12px; color: #555; margin-bottom: 6px; }
+.tr-langs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.tr-lang { flex: 1; min-width: 56px; padding: 6px 0; border: 1px solid #ddd; background: #fff; border-radius: 8px; cursor: pointer; font-size: 12px; color: #555; }
+.tr-lang.active { background: #4f8cff; color: #fff; border-color: #4f8cff; }
+.row.center { justify-content: center; }
+button.primary { background: #4f8cff; color: #fff; }
+
+/* 消息：文本可选中 + 复制按钮 */
+.msg-text, .tr-result-body, .memory-item { user-select: text; -webkit-user-select: text; }
+.msg { position: relative; }
+.msg .msg-actions { display: flex; gap: 4px; margin-top: 4px; opacity: 0; transition: opacity .15s; }
+.msg:hover .msg-actions { opacity: 1; }
+.msg-copy, .msg-img-save { border: none; background: rgba(255,255,255,0.85); border-radius: 6px; padding: 2px 6px; font-size: 12px; cursor: pointer; line-height: 1.4; }
+.msg.lumi .msg-copy { background: #e8f0ff; }
+.msg.me .msg-copy { background: #fff; }
+.msg-copy:hover { background: #d6e4ff; }
+
+/* 消息图片 + 保存按钮 */
+.msg-img-wrap { position: relative; display: inline-block; }
+.msg-img-wrap .msg-img-save { position: absolute; top: 6px; right: 6px; opacity: 0; }
+.msg-img-wrap:hover .msg-img-save { opacity: 1; }
+
+/* 翻译结果卡片 */
+.translate-result { max-width: 92%; background: #f7faff; border: 1px solid #e0eaff; }
+.tr-result-label { font-size: 11px; color: #4f8cff; margin-bottom: 4px; font-weight: bold; }
+.tr-result-body { max-height: 160px; overflow-y: auto; font-size: 12px; color: #333; background: #fff; border: 1px solid #e8e8e8; border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
+.tr-result-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.tr-result-actions button { border: 1px solid #cfe0ff; background: #fff; color: #2c5cc5; border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer; }
+.tr-result-actions button:hover { background: #e8f0ff; }
+.tr-result-path { font-size: 10px; color: #999; margin-top: 4px; word-break: break-all; }
+
+/* 长期记忆面板 */
+.memory-block { margin-top: 10px; }
+.memory-list { max-height: 120px; overflow-y: auto; background: #fafbff; border: 1px solid #eee; border-radius: 8px; padding: 6px 8px; }
+.memory-item { font-size: 11px; color: #555; padding: 2px 0; line-height: 1.5; }

@@ -1,0 +1,49 @@
+{
+  "name": "lumi-desktop-pet",
+  "version": "0.1.1",
+  "description": "Lumi - 蓝色长发鲸鱼帽女孩桌面宠物",
+  "main": "main.js",
+  "author": "Lumi",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win zip --x64"
+  },
+  "dependencies": {
+    "docx": "^8.5.0",
+    "mammoth": "^1.6.0",
+    "pdfjs-dist": "3.11.174",
+    "pdfjs-dist": "^3.11.174"
+  },
+  "devDependencies": {
+    "electron": "22.3.27",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "com.lumi.desktop-pet",
+    "productName": "Lumi",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "artifactName": "Lumi-${version}-win.${ext}"
+  }
+}
