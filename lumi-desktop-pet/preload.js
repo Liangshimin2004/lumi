@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('lumi', {
   moveWindowBy: (dx, dy) => ipcRenderer.send('move-window-by', dx, dy),
   getScreen: () => ipcRenderer.invoke('get-screen'),
   getWinPos: () => ipcRenderer.invoke('get-window-pos'),
+  setWindowSize: (width, height) => ipcRenderer.invoke('win:set-size', { width, height }),
   onCursor: (cb) => ipcRenderer.on('cursor', (e, p) => cb(p)),
   appQuit: () => ipcRenderer.send('app-quit'),
   // 数据持久化（好感度等）

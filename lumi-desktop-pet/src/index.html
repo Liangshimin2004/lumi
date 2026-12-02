@@ -35,40 +35,44 @@
 
   <!-- 对话面板 -->
   <div id="chat-panel" class="chat-panel hidden">
-    <div class="chat-head">
-      <button id="chat-history" class="head-icon-btn" title="对话记录">☰</button>
-      <span class="chat-title">和 Lumi 聊天</span>
-      <div class="chat-head-actions">
-        <button id="chat-zoom-out" class="head-icon-btn" title="缩小界面">−</button>
-        <span id="chat-zoom-label" class="zoom-label" title="点击恢复 100%">100%</span>
-        <button id="chat-zoom-in" class="head-icon-btn" title="放大界面">＋</button>
-        <button id="chat-zoom" class="head-icon-btn" title="缩小到迷你模式">—</button>
-        <button id="chat-close" class="x">×</button>
-      </div>
-    </div>
-    <div id="chat-log" class="chat-log"></div>
-    <div id="img-preview" class="img-preview hidden"></div>
-    <div class="chat-input-row">
-      <button id="btn-file" class="file-btn" title="选择文件翻译（.txt/.md/.docx/.pdf）">📎</button>
-      <button id="btn-draw" class="file-btn" title="让 Lumi 画点什么（🎨）">🎨</button>
-      <input id="chat-input" type="text" placeholder="说点什么…（Enter 发送，可粘贴图片/文件）" />
-      <button id="chat-send">发送</button>
-    </div>
-    <input type="file" id="file-input" accept=".txt,.md,.docx,.pdf" style="display:none" />
-    <div class="chat-hint">💡 粘贴图片可看图；拖入/📎 .txt/.md/.docx/.pdf 翻译；说「写一份…文档」可直接生成</div>
-    <div id="chat-resize" class="chat-resize" title="拖动调整聊天框大小"></div>
-
-    <!-- 对话记录抽屉 -->
+    <!-- 对话记录侧栏：默认抽屉，点「固定」后变成图3那种左栏 + 右侧聊天 -->
     <div id="history-drawer" class="history-drawer">
       <div class="history-head">
         <span>对话记录</span>
         <div class="history-head-actions">
-          <button id="history-new" class="mini-btn">＋ 新对话</button>
+          <button id="history-pin" class="mini-btn" title="固定侧栏">固定</button>
           <button id="history-close" class="x">×</button>
         </div>
       </div>
+      <button id="history-new" class="history-new">＋ 新对话</button>
       <input id="history-search" class="history-search" placeholder="搜索对话…" />
       <div id="history-list" class="history-list"></div>
+      <div class="history-foot">Lumi · 记录保存在本地</div>
+    </div>
+
+    <div class="chat-main">
+      <div class="chat-head">
+        <button id="chat-history" class="head-icon-btn" title="对话记录">☰</button>
+        <span class="chat-title">和 Lumi 聊天</span>
+        <div class="chat-head-actions">
+          <button id="chat-zoom-out" class="head-icon-btn" title="缩小界面">−</button>
+          <span id="chat-zoom-label" class="zoom-label" title="点击恢复 100%">100%</span>
+          <button id="chat-zoom-in" class="head-icon-btn" title="放大界面">＋</button>
+          <button id="chat-zoom" class="head-icon-btn" title="缩小到迷你模式">—</button>
+          <button id="chat-close" class="x">×</button>
+        </div>
+      </div>
+      <div id="chat-log" class="chat-log"></div>
+      <div id="img-preview" class="img-preview hidden"></div>
+      <div class="chat-input-row">
+        <button id="btn-file" class="file-btn" title="选择文件翻译（.txt/.md/.docx/.pdf）">📎</button>
+        <button id="btn-draw" class="file-btn" title="让 Lumi 画点什么（🎨）">🎨</button>
+        <input id="chat-input" type="text" placeholder="说点什么…（Enter 发送，可粘贴图片/文件）" />
+        <button id="chat-send">发送</button>
+      </div>
+      <input type="file" id="file-input" accept=".txt,.md,.docx,.pdf" style="display:none" />
+      <div class="chat-hint">💡 粘贴图片可看图；拖入/📎 .txt/.md/.docx/.pdf 翻译；说「写一份…文档」可直接生成</div>
+      <div id="chat-resize" class="chat-resize" title="拖动调整聊天框大小"></div>
     </div>
   </div>
 

@@ -164,10 +164,17 @@ html, body {
   width: 244px; height: 336px;
   background: #fff; border-radius: 14px;
   box-shadow: 0 8px 28px rgba(0,0,0,0.3);
-  display: flex; flex-direction: column;
+  display: flex; flex-direction: row;
   overflow: hidden;
   z-index: 60;
   transition: height 0.18s ease;
+}
+/* 右侧主聊天区（标题栏 + 消息 + 输入） */
+.chat-main {
+  position: relative;
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column;
+  height: 100%;
 }
 .chat-head, .settings-head {
   background: linear-gradient(90deg, #6bb6ff, #4f8cff);
@@ -371,6 +378,16 @@ button.primary { background: #4f8cff; color: #fff; }
   border-color: rgba(255,255,255,.55); font-size: 11px; padding: 2px 6px;
 }
 .history-head .x { font-size: 18px; }
+.history-new {
+  margin: 8px; padding: 6px 8px; border-radius: 8px;
+  border: 1px dashed #9dc2ff; background: #f2f7ff; color: #3b6fd4;
+  font-size: 12px; cursor: pointer; flex-shrink: 0;
+}
+.history-new:hover { background: #e6f0ff; }
+.history-foot {
+  padding: 6px 8px; font-size: 10px; color: #a9b4c6;
+  border-top: 1px solid #eef2f9; text-align: center; flex-shrink: 0;
+}
 .history-search {
   margin: 8px 8px 4px; padding: 6px 8px;
   border: 1px solid #ddd; border-radius: 8px;
@@ -393,6 +410,25 @@ button.primary { background: #4f8cff; color: #fff; }
 .history-del { border: none; background: none; cursor: pointer; font-size: 12px; color: #bbb; padding: 2px; }
 .history-del:hover { color: #ff6b6b; }
 .history-empty { font-size: 11px; color: #aaa; text-align: center; padding: 16px; }
+
+/* 固定侧栏：窗口加宽成「左侧记录 + 右侧聊天」 */
+.chat-panel.pinned .history-drawer {
+  position: relative; left: auto; top: auto; bottom: auto;
+  width: 136px; height: 100%;
+  transform: none; pointer-events: auto;
+  box-shadow: none; border-right: 1px solid #e3edff;
+  flex-shrink: 0;
+}
+.chat-panel.pinned .history-drawer .history-head {
+  border-radius: 14px 0 0 0; padding: 8px 7px;
+}
+.chat-panel.pinned .history-drawer .history-head > span { font-size: 11px; }
+.chat-panel.pinned .history-new { margin: 6px; font-size: 11px; }
+.chat-panel.pinned .history-search { margin: 0 6px 4px; }
+.chat-panel.pinned #chat-history,
+.chat-panel.pinned #chat-zoom,
+.chat-panel.pinned #chat-resize { display: none; }
+.chat-panel.pinned .chat-main { min-width: 0; }
 
 /* ================= 新增：模型用途 / 记忆编辑 / 文档弹窗 ================= */
 .auto-route {

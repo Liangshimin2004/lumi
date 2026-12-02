@@ -250,6 +250,26 @@ ipcMain.handle('get-screen', () => {
   return { workArea: d.workArea, size: d.size }
 })
 ipcMain.handle('get-window-pos', () => (win && !win.isDestroyed()) ? win.getPosition() : [0, 0])
+// 固定侧栏时扩展窗口；自动夹取到当前屏幕可用区域，避免跑出屏幕
+ipcMain.handle('win:set-size', (e, payload) => {
+  if (!win || win.isDestroyed()) return { ok: false }
+  try {
+    const b = win.getBounds()
+    const area = screen.getPrimaryDisplay().workArea
+    const width = Math.max(220, Math.min(Math.round(Number(payload && payload.width) || b.width), area.width - 8))
+    const height = Math.max(160, Math.min(Math.round(Number(payload && payload.height) || b.height), area.height - 8))
+    const x = Math.min(Math.max(b.x, area.x), area.x + area.width - width)
+    const y = Math.min(Math.max(b.y, area.y), area.y + area.height - height)
+    // 窗口本身禁止用户拉伸；这里临时放开，保证 Windows 上 setBounds 能改尺寸
+    const wasResizable = win.isResizable()
+    if (!wasResizable) win.setResizable(true)
+    win.setBounds({ x, y, width, height })
+    if (!wasResizable) win.setResizable(false)
+    return { ok: true, width, height }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) }
+  }
+})
 ipcMain.on('app-quit', () => app.quit())
 
 ipcMain.handle('store:get', () => readJson(STORE_FILE(), { affection: 0, lastFeed: 0, lastPat: 0, unlocked: false }))

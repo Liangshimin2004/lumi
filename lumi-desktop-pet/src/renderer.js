@@ -331,7 +331,15 @@ function openChat() {
   }
   settings.classList.add('hidden')
   chatPanel.classList.remove('hidden')
-  fitPanel(false)   // 按实测视口写死 px 几何，任何 DPI 缩放下都完整居中
+  if (pinned) {
+    chatPanel.classList.add('pinned')
+    historyDrawer.classList.add('open')
+    lumi.setWindowSize(PIN_SIZE.w, PIN_SIZE.h).then(() => setTimeout(fitPinnedPanel, 220)).catch(() => {})
+  } else {
+    chatPanel.classList.remove('pinned')
+    fitPanel(false)   // 按实测视口写死 px 几何，任何 DPI 缩放下都完整居中
+  }
+  updatePinBtn()
   chatInput.focus()
   ensureSession()
   if (chatHistory.length === 0) {
@@ -393,6 +401,46 @@ function setZoom(z) {
   applyZoom()
 }
 function changeZoom(d) { setZoom(zoom + d) }
+
+// ---------- 侧栏固定：默认小挂件，固定后变成图3那种左栏 + 右侧聊天 ----------
+const PIN_SIZE = { w: 480, h: 430 }, BASE_SIZE = { w: 260, h: 360 }
+let pinned = localStorage.getItem('lumi.sidebarPinned') === '1'
+function layoutPanel(keepPosition) {
+  if (chatPanel.classList.contains('pinned')) fitPinnedPanel()
+  else fitPanel(keepPosition)
+}
+function fitPinnedPanel() {
+  if (!chatPanel.classList.contains('pinned')) return
+  const vw = window.innerWidth, vh = window.innerHeight
+  chatPanel.style.left = PANEL.marginX + 'px'
+  chatPanel.style.top = PANEL.marginY + 'px'
+  chatPanel.style.width = Math.max(PANEL.minW, vw - PANEL.marginX * 2) + 'px'
+  chatPanel.style.height = Math.max(PANEL.minH, vh - PANEL.marginY * 2) + 'px'
+  chatPanel.classList.remove('mini')
+}
+function updatePinBtn() {
+  const b = $('#history-pin')
+  if (!b) return
+  b.textContent = pinned ? '已固定' : '固定'
+  b.title = pinned ? '取消固定，回到小窗口' : '固定侧栏（窗口会加宽）'
+}
+async function setPinned(v) {
+  pinned = !!v
+  localStorage.setItem('lumi.sidebarPinned', pinned ? '1' : '0')
+  const visible = !chatPanel.classList.contains('hidden')
+  if (visible) {
+    chatPanel.classList.toggle('pinned', pinned)
+    if (pinned) { historyDrawer.classList.add('open'); renderHistory() }
+  }
+  updatePinBtn()
+  if (visible) {
+    await lumi.setWindowSize(pinned ? PIN_SIZE.w : BASE_SIZE.w, pinned ? PIN_SIZE.h : BASE_SIZE.h)
+    setTimeout(() => {
+      if (pinned) fitPinnedPanel()
+      else { resetPanel(); historyDrawer.classList.remove('open') }
+    }, 260)
+  }
+}
 
 // ---------- 对话记录：本地保存 + 按天分组 / 搜索 / 删除 ----------
 function loadSessionsFromStorage() {
@@ -521,7 +569,7 @@ function renderHistory() {
     item.appendChild(info); item.appendChild(del)
     item.addEventListener('click', () => {
       loadSession(s.id)
-      historyDrawer.classList.remove('open')
+      if (!chatPanel.classList.contains('pinned')) historyDrawer.classList.remove('open')
       renderHistory()
     })
     historyList.appendChild(item)
@@ -706,7 +754,7 @@ async function doDraw(drawPrompt) {
 // 🎨 按钮：用户指定画什么，Lumi 先结合记忆构思画面再画
 async function doDrawFromButton(userText) {
   chatPanel.classList.remove('hidden'); settings.classList.add('hidden')
-  fitPanel(false)
+  layoutPanel(false)
   addMsg('me', `🎨 让 Lumi 画：${userText}`)
   const prog = document.createElement('div'); prog.className = 'msg sys'; prog.textContent = `${config.petName || 'Lumi'} 正在想画什么…`
   chatLog.appendChild(prog); chatLog.scrollTop = chatLog.scrollHeight
@@ -746,16 +794,22 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === '-') { e.preventDefault(); changeZoom(-0.1) }
 })
 $('#chat-history').addEventListener('click', () => {
+  if (chatPanel.classList.contains('pinned')) return
   const open = !historyDrawer.classList.contains('open')
   historyDrawer.classList.toggle('open', open)
   if (open) { renderHistory(); historySearch.focus() }
 })
-$('#history-close').addEventListener('click', () => historyDrawer.classList.remove('open'))
-$('#history-new').addEventListener('click', () => {
-  startNewChat()
+$('#history-close').addEventListener('click', () => {
+  if (chatPanel.classList.contains('pinned')) { setPinned(false); return }
   historyDrawer.classList.remove('open')
 })
+$('#history-pin').addEventListener('click', () => setPinned(!pinned))
+$('#history-new').addEventListener('click', () => {
+  startNewChat()
+  if (!chatPanel.classList.contains('pinned')) historyDrawer.classList.remove('open')
+})
 historySearch.addEventListener('input', renderHistory)
+updatePinBtn()
 
 // ---------- 文档生成 ----------
 let currentDocFormat = 'docx'
@@ -786,7 +840,7 @@ lumi.onDocProgress((msg) => {
 })
 async function doGenerateDoc(requirement, format) {
   chatPanel.classList.remove('hidden'); settings.classList.add('hidden')
-  fitPanel(false)
+  layoutPanel(false)
   const prog = document.createElement('div'); prog.className = 'msg sys'; prog.textContent = '准备写文档…'
   chatLog.appendChild(prog); chatLog.scrollTop = chatLog.scrollHeight
   currentDocProgressEl = prog
@@ -835,9 +889,12 @@ chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat()
 document.addEventListener('paste', handlePaste)
 $('#chat-close').addEventListener('click', () => {
   chatPanel.classList.add('hidden')
+  chatPanel.classList.remove('pinned')
   historyDrawer.classList.remove('open')
-  resetPanel()   // 关闭时重置定位/尺寸，下次打开干净居中
   pendingImages = []; renderPreview()
+  // 固定侧栏时窗口被加宽过，关闭后缩回宠物窗口；下次打开再按固定状态展开
+  lumi.setWindowSize(BASE_SIZE.w, BASE_SIZE.h).catch(() => {})
+  setTimeout(resetPanel, 120)
 })
 
 // ---------- 聊天面板：统一尺寸体系（纯 px，按实测视口夹取，任何缩放下都不溢出） ----------
@@ -888,7 +945,10 @@ function resetPanel() {
 }
 
 // 视口变化（系统 DPI/缩放改变）时重新适配；用户拖过则只夹取、不抢位置
-window.addEventListener('resize', () => fitPanel(userMoved))
+window.addEventListener('resize', () => {
+  if (chatPanel.classList.contains('pinned')) fitPinnedPanel()
+  else fitPanel(userMoved)
+})
 
 // 1) 拖动标题栏移动面板（纯 px 定位 + 实测视口边界夹取）
 chatHead.addEventListener('mousedown', (e) => {
@@ -917,7 +977,7 @@ zoomBtn.addEventListener('click', () => {
   minimized = !minimized
   zoomBtn.textContent = minimized ? '▢' : '—'
   zoomBtn.title = minimized ? '还原' : '缩小'
-  fitPanel(userMoved)
+  layoutPanel(userMoved)
 })
 
 // 3) 右下角手柄自由缩放：左上角固定，向右侧/下方拉伸，夹取在窗口内
@@ -1227,7 +1287,7 @@ async function doTranslate(name, base64, targetLang) {
   // 翻译是实用功能，不依赖好感度解锁：直接打开聊天面板展示进度与结果
   chatPanel.classList.remove('hidden')
   settings.classList.add('hidden')
-  fitPanel(false)
+  layoutPanel(false)
   addMsg('me', `📄 翻译文件：${name} → ${LANG_NAMES[targetLang] || '中文'}`)
   const prog = document.createElement('div'); prog.className = 'msg sys'; prog.textContent = '准备翻译…'
   chatLog.appendChild(prog); chatLog.scrollTop = chatLog.scrollHeight
