@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, screen, net, dialog, shell, clipboard } = r
 const path = require('path')
 const fs = require('fs')
 const mammoth = require('mammoth')
-const { Document, Packer, Paragraph, TextRun } = require('docx')
+const { Document, Packer, Paragraph, TextRun, HeadingLevel } = require('docx')
 
 let win = null
 let cursorInterval = null
@@ -20,9 +20,24 @@ function writeJson(file, data) {
   try { fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf-8') } catch (e) { /* ignore */ }
 }
 
-// ---------- 多模型配置：兼容旧版单配置，自动迁移为 providers 列表 ----------
+// ---------- 多模型配置：用途标签 + 自动路由 ----------
 function guessModelType(model) {
   return /(^|[^a-z])(v|vl|vision)([^a-z]|$)/i.test(model || '') ? 'vision' : 'text'
+}
+function rolesFromType(type) {
+  if (type === 'draw') return ['draw']
+  if (type === 'vision') return ['vision', 'chat']
+  if (type === 'doc') return ['doc', 'chat']
+  return ['chat']
+}
+function providerRoles(p) {
+  if (Array.isArray(p.roles) && p.roles.length) return p.roles
+  return rolesFromType(p.type)
+}
+function normalizeProvider(p) {
+  if (!Array.isArray(p.roles) || !p.roles.length) p.roles = rolesFromType(p.type)
+  p.type = p.roles[0]
+  return p
 }
 function normalizeConfig(cfg) {
   cfg = cfg || {}
@@ -42,17 +57,32 @@ function normalizeConfig(cfg) {
     if (providers.length) cfg.activeProviderId = providers[0].id
     delete cfg.baseUrl; delete cfg.apiKey; delete cfg.model
   }
+  cfg.providers = cfg.providers.filter(Boolean).map(normalizeProvider)
   if (!cfg.activeProviderId && cfg.providers.length) cfg.activeProviderId = cfg.providers[0].id
+  if (typeof cfg.autoRoute !== 'boolean') cfg.autoRoute = true
   if (typeof cfg.petName !== 'string') cfg.petName = 'Lumi'
   return cfg
 }
-function getActiveProvider() {
-  const cfg = normalizeConfig(readJson(CONFIG_FILE(), {}))
-  return cfg.providers.find(p => p.id === cfg.activeProviderId) || cfg.providers[0] || null
+function getConfig() {
+  return normalizeConfig(readJson(CONFIG_FILE(), { petName: 'Lumi', providers: [], activeProviderId: null }))
 }
-function getDrawProvider() {
-  const cfg = normalizeConfig(readJson(CONFIG_FILE(), {}))
-  return cfg.providers.find(p => p.type === 'draw') || null
+// 按任务类型选模型：chat / vision / draw / doc
+function getProviderFor(role) {
+  const cfg = getConfig()
+  const ps = cfg.providers || []
+  if (!ps.length) return null
+  const has = (p, r) => providerRoles(p).includes(r)
+  const active = ps.find(p => p.id === cfg.activeProviderId)
+  if (!cfg.autoRoute) return active || ps[0]
+  if (role === 'chat') {
+    // 优先用户手动选中的聊天模型；若它没有聊天能力，再自动挑一个
+    if (active && has(active, 'chat')) return active
+    return ps.find(p => has(p, 'chat')) || ps.find(p => has(p, 'vision')) || ps[0]
+  }
+  if (role === 'vision') return ps.find(p => has(p, 'vision')) || ps.find(p => has(p, 'chat')) || null
+  if (role === 'draw') return ps.find(p => has(p, 'draw')) || null
+  if (role === 'doc') return ps.find(p => has(p, 'doc')) || ps.find(p => has(p, 'chat')) || null
+  return active || ps[0]
 }
 
 // ---------- 翻译相关 ----------
@@ -122,6 +152,38 @@ async function extractPdfText(buf) {
 async function buildDocx(text) {
   const lines = text.split('\n')
   const children = lines.map(line => new Paragraph({ children: [new TextRun(line || '')] }))
+  const doc = new Document({ sections: [{ children }] })
+  return await Packer.toBuffer(doc)
+}
+
+// 把 Markdown 正文转成 Word（支持 # 标题、- 列表、> 引用，去掉行内标记）
+function stripInlineMd(s) {
+  return String(s || '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[(.*?)\]\(.*?\)/g, '$1')
+}
+async function buildDocxFromMarkdown(md) {
+  const children = []
+  const heads = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4]
+  for (const raw of String(md || '').split('\n')) {
+    const t = raw.trim()
+    if (!t) { children.push(new Paragraph({ children: [new TextRun('')] })); continue }
+    const h = t.match(/^(#{1,4})\s+(.*)$/)
+    if (h) {
+      children.push(new Paragraph({ heading: heads[h[1].length - 1], children: [new TextRun(stripInlineMd(h[2]))] }))
+      continue
+    }
+    if (/^[-*+]\s+/.test(t)) {
+      children.push(new Paragraph({ bullet: { level: 0 }, children: [new TextRun(stripInlineMd(t.replace(/^[-*+]\s+/, '')))] }))
+      continue
+    }
+    if (/^>\s?/.test(t)) {
+      children.push(new Paragraph({ indent: { left: 360 }, children: [new TextRun({ text: stripInlineMd(t.replace(/^>\s?/, '')), italics: true })] }))
+      continue
+    }
+    children.push(new Paragraph({ children: [new TextRun(stripInlineMd(t))] }))
+  }
   const doc = new Document({ sections: [{ children }] })
   return await Packer.toBuffer(doc)
 }
@@ -199,10 +261,22 @@ ipcMain.handle('config:get', () => normalizeConfig(readJson(CONFIG_FILE(), {
 ipcMain.handle('config:set', (e, cfg) => { writeJson(CONFIG_FILE(), normalizeConfig(cfg)); return true })
 
 // AI 对话：OpenAI 兼容接口（用 electron 的 net 模块，兼容旧版 Node，且自动走系统代理）
+function detectChatRole(messages) {
+  for (const m of messages || []) {
+    if (Array.isArray(m.content) && m.content.some(c => c && c.type === 'image_url')) return 'vision'
+  }
+  return 'chat'
+}
 function aiChat(messages, opts = {}) {
   return new Promise((resolve) => {
-    const provider = opts.provider || getActiveProvider()
-    if (!provider) return resolve({ ok: false, error: '还没有配置模型，点头顶 ⚙️ 添加一个吧' })
+    const role = opts.role || detectChatRole(messages)
+    const provider = opts.provider || getProviderFor(role)
+    if (!provider) {
+      const hint = role === 'vision'
+        ? '还没有配置看图模型，点头顶 ⚙️ 给一个模型勾上「看图」吧'
+        : '还没有配置模型，点头顶 ⚙️ 添加一个吧'
+      return resolve({ ok: false, error: hint })
+    }
     if (!provider.apiKey) return resolve({ ok: false, error: `模型「${provider.name}」还没填 API Key` })
     const base = (provider.baseUrl || '').replace(/\/$/, '')
     if (!base) return resolve({ ok: false, error: `模型「${provider.name}」还没填 Base URL` })
@@ -226,7 +300,7 @@ function aiChat(messages, opts = {}) {
             return resolve({ ok: false, error: (data.error && data.error.message) || ('HTTP ' + res.statusCode) })
           }
           const text = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || ''
-          resolve({ ok: true, text })
+          resolve({ ok: true, text, provider: provider.name, providerId: provider.id, role })
         } catch (e) {
           resolve({ ok: false, error: '响应解析失败: ' + raw.slice(0, 100) })
         }
@@ -237,7 +311,7 @@ function aiChat(messages, opts = {}) {
     req.end()
   })
 }
-ipcMain.handle('ai:chat', (e, messages) => aiChat(messages))
+ipcMain.handle('ai:chat', (e, messages, opts) => aiChat(messages, { role: opts && opts.role }))
 
 // ---------- 画画：调图像生成接口，返回 base64 dataUrl ----------
 function downloadToBase64(url) {
@@ -258,8 +332,8 @@ function downloadToBase64(url) {
 }
 function aiDraw(prompt, opts = {}) {
   return new Promise((resolve) => {
-    const provider = opts.provider || getDrawProvider()
-    if (!provider) return resolve({ ok: false, error: '还没有配置画图模型，点头顶 ⚙️ 添加一个「画图」类型的模型吧（如智谱 glm-image）' })
+    const provider = opts.provider || getProviderFor('draw')
+    if (!provider) return resolve({ ok: false, error: '还没有配置画图模型，点头顶 ⚙️ 添加一个模型并勾上「画图」用途吧（如智谱 glm-image）' })
     if (!provider.apiKey) return resolve({ ok: false, error: `模型「${provider.name}」还没填 API Key` })
     const base = (provider.baseUrl || '').replace(/\/$/, '')
     if (!base) return resolve({ ok: false, error: `模型「${provider.name}」还没填 Base URL` })
@@ -302,11 +376,15 @@ function buildMemoryExtractPrompt(history, mem) {
   const lines = history.map(h => `${h.role === 'user' ? '主人' : 'Lumi'}：${typeof h.content === 'string' ? h.content : '[图片]'}`).join('\n')
   const exist = (mem.facts && mem.facts.length) ? mem.facts.map(f => '- ' + f).join('\n') : '（暂无）'
   return `你是 Lumi 的记忆整理模块。下面是 Lumi 和主人的最近对话，以及 Lumi 已有的记忆。
-请判断对话里有没有关于【主人】本人的新信息（主人的偏好、习惯、身份、姓名、重要事件、好恶、人际关系等）。
+请找出对话里关于【主人】本人的新信息，尤其是：
+- 主人明确嘱咐、要求、约定、禁忌（例如"以后都叫我…""别在晚上提…""每周三提醒我…"）；
+- 主人的姓名/称呼、身份、工作、住址、家人朋友等；
+- 主人的偏好、习惯、好恶、重要事件和计划。
 要求：
-1. 只输出新增的、已有记忆里没有的信息，每条一行，以"- "开头。
+1. 只输出新增的、已有记忆里没有的信息，每条一行，以"- "开头；尽量保留主人的原话关键信息。
 2. 没有新信息就只输出"无"，不要解释。
 3. 不要输出关于 Lumi 自己的信息，不要编造，不要把猜测当事实。
+4. 一条记忆只讲一件事，尽量具体（含时间/频率/称呼等细节）。
 
 已有记忆：
 ${exist}
@@ -317,18 +395,22 @@ ${lines}`
 async function extractMemory(history) {
   if (!history || !history.length) return { ok: true, added: 0 }
   const mem = readMemory()
-  const res = await aiChat([{ role: 'user', content: buildMemoryExtractPrompt(history.slice(-6), mem) }], { maxTokens: 800, temperature: 0.2 })
+  const res = await aiChat(
+    [{ role: 'user', content: buildMemoryExtractPrompt(history.slice(-12), mem) }],
+    { role: 'chat', maxTokens: 1000, temperature: 0.2 }
+  )
   if (!res.ok) return { ok: false, error: res.error }
   const text = (res.text || '').trim()
   if (!text || /^无[。.]?$/.test(text)) return { ok: true, added: 0 }
   const newFacts = text.split('\n').map(l => l.replace(/^[-•*\d.、\s]+/, '').trim()).filter(l => l && !/^无[。.]?$/.test(l))
   if (!newFacts.length) return { ok: true, added: 0 }
-  const existing = new Set((mem.facts || []).map(f => f.replace(/\s/g, '')))
+  if (!Array.isArray(mem.facts)) mem.facts = []
+  const existing = new Set(mem.facts.map(f => f.replace(/\s/g, '')))
   let added = 0
   for (const f of newFacts) {
     if (!existing.has(f.replace(/\s/g, ''))) { mem.facts.push(f); added++ }
   }
-  if (mem.facts.length > 60) mem.facts = mem.facts.slice(-60)
+  if (mem.facts.length > 200) mem.facts = mem.facts.slice(-200)
   mem.updatedAt = Date.now()
   writeMemory(mem)
   return { ok: true, added }
@@ -370,8 +452,8 @@ ipcMain.handle('file:translate', async (e, payload) => {
   try {
     const { name, base64, targetLang } = payload || {}
     const lang = LANGS[targetLang] || LANGS.zh
-    const provider = getActiveProvider()
-    if (!provider) return { ok: false, error: '还没有配置模型' }
+    const provider = getProviderFor('doc')
+    if (!provider) return { ok: false, error: '还没有配置可用于翻译的文本/文档模型' }
     if (!provider.apiKey) return { ok: false, error: `模型「${provider.name}」还没填 API Key` }
 
     const buf = Buffer.from(base64 || '', 'base64')
@@ -438,6 +520,57 @@ ipcMain.handle('file:translate', async (e, payload) => {
     return { ok: true, savedPath: res.filePath, chars: full.length, chunks: chunks.length, provider: provider.name, full }
   } catch (err) {
     return { ok: false, error: '翻译出错：' + (err && err.message ? err.message : String(err)) }
+  }
+})
+
+// ---------- 生成文档：按主人要求写 Markdown → Word / Markdown 文件 ----------
+function buildDocPrompt(requirement) {
+  return `你是 Lumi，主人的朋友。请根据下面的要求写一份完整、可直接使用的文档。
+要求：
+1. 直接输出文档正文，使用 Markdown 格式：用 # 作标题、## 作小节标题、- 作列表。
+2. 不要解释、不要客套，不要在开头说"好的/没问题"，不要加"以下是文档"之类的话。
+3. 内容具体、有条理，符合中文表达习惯。
+4. 如果主人指定了格式、字数或语气，按主人要求来。
+
+主人的要求：
+${requirement}`
+}
+ipcMain.handle('doc:generate', async (e, payload) => {
+  const sender = e.sender
+  const send = (msg) => { try { sender.send('doc:progress', msg) } catch (_) {} }
+  try {
+    const { requirement, format } = payload || {}
+    const reqText = String(requirement || '').trim()
+    if (!reqText) return { ok: false, error: '还没告诉我文档要写什么' }
+    const provider = getProviderFor('doc')
+    if (!provider) return { ok: false, error: '还没有配置文档模型，点头顶 ⚙️ 给一个模型勾上「文档」用途吧' }
+    if (!provider.apiKey) return { ok: false, error: `模型「${provider.name}」还没填 API Key` }
+    send(`正在用「${provider.name}」写文档…`)
+    const res = await aiChat(
+      [{ role: 'user', content: buildDocPrompt(reqText) }],
+      { provider, role: 'doc', maxTokens: 4000, temperature: 0.6 }
+    )
+    if (!res.ok) return { ok: false, error: res.error }
+    const content = (res.text || '').trim()
+    if (!content) return { ok: false, error: '模型没有返回内容' }
+    const fmt = format === 'md' ? 'md' : 'docx'
+    send(fmt === 'docx' ? '正在生成 Word 文档…' : '正在生成 Markdown 文件…')
+    const buf = fmt === 'docx' ? await buildDocxFromMarkdown(content) : Buffer.from(content, 'utf-8')
+    const titleFromContent = (content.match(/^#\s+(.+)$/m) || [])[1]
+    const baseName = (titleFromContent || 'Lumi文档').replace(/[\\/:*?"<>|]/g, '').slice(0, 40) || 'Lumi文档'
+    const save = await dialog.showSaveDialog(win, {
+      title: '保存文档',
+      defaultPath: baseName + '.' + fmt,
+      filters: fmt === 'docx'
+        ? [{ name: 'Word 文档', extensions: ['docx'] }]
+        : [{ name: 'Markdown', extensions: ['md'] }]
+    })
+    if (save.canceled || !save.filePath) return { ok: false, error: '已取消保存', canceled: true }
+    fs.writeFileSync(save.filePath, buf)
+    send('文档写好啦！')
+    return { ok: true, savedPath: save.filePath, format: fmt, chars: content.length, provider: provider.name, content }
+  } catch (err) {
+    return { ok: false, error: '生成文档出错：' + (err && err.message ? err.message : String(err)) }
   }
 })
 

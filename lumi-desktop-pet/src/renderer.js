@@ -3,6 +3,7 @@ const pet = $('#pet'), stage = $('.pet-stage'), petImg = $('#pet-img'), bubble =
 const affBox = $('#affection'), affFill = $('#aff-fill'), affText = $('#aff-text')
 const chatPanel = $('#chat-panel'), chatLog = $('#chat-log'), chatInput = $('#chat-input'), imgPreview = $('#img-preview')
 const settings = $('#settings')
+const historyDrawer = $('#history-drawer'), historyList = $('#history-list'), historySearch = $('#history-search')
 
 const IMG = '../assets/images/'
 const STATES = { idle:'lumi_idle', happy:'lumi_happy', shy:'lumi_shy', sleepy:'lumi_sleepy', pat:'lumi_pat', eat:'lumi_eat', walk:'lumi_walk' }
@@ -12,7 +13,6 @@ let lines = {}
 let store = { affection: 0, lastFeed: 0, lastPat: 0, unlocked: false }
 let config = { petName: 'Lumi', providers: [], activeProviderId: null }
 let memory = { facts: [], updatedAt: 0 }   // 长期记忆：关于主人的事实
-let chatTurns = 0   // 聊天轮次计数，用于定时抽取记忆
 let currentState = 'idle'
 let stateTimer = null
 let cursor = { x: 0, y: 0 }
@@ -21,6 +21,11 @@ let follow = false
 let walking = false
 let chatHistory = []
 let pendingImages = []   // 待发送的粘贴图片：[{ dataUrl, name }]
+let zoom = 1             // 聊天界面整体缩放（0.8 ~ 1.5）
+let sessions = []        // 本地保存的对话记录
+let currentSessionId = null
+const SESS_KEY = 'lumi.sessions.v1'
+const SESS_MAX = 50
 
 // 视觉系统状态
 let facing = 'right'        // 朝向 left / right（写在 .pet-stage 上，与身体动画解耦）
@@ -30,16 +35,25 @@ let microTimer = null
 const ANIM = ['breath', 'walk-bob', 'bounce', 'shake', 'happy', 'twitch']
 
 const SYS = () => {
+  const name = config.petName || 'Lumi'
   const mem = (memory && memory.facts && memory.facts.length)
-    ? `\n【你记得的关于主人的事】\n${memory.facts.map(f => '- ' + f).join('\n')}\n（这些是你记住的，聊天时可自然提起，但别编造。）\n`
+    ? `\n【你记得的关于主人的事】\n${memory.facts.map(f => '- ' + f).join('\n')}\n（这些是你记住的，聊天时可自然提起，但别编造。主人特意嘱咐过的，要一直记着。）\n`
     : ''
-  return `你是 ${config.petName || 'Lumi'}，一个活泼可爱、古灵精怪的桌面宠物女孩，有着蓝色的长发，穿着鲸鱼造型的连帽睡衣，喜欢鲸鱼🐳。你说话俏皮亲昵，爱撒娇卖萌，常用颜文字和～。
+  return `你是 ${name}，一个蓝色长发、穿鲸鱼连帽睡衣的女孩，喜欢鲸鱼🐳。
 
-【重要·身份边界】你是 Lumi，是一个独立的 AI 生命；正在和你说话的人是你的主人，是真实的人类。你们是两个完全不同的个体。请始终用第一人称「我」指代你自己，用「你」指代主人；绝不要混淆身份，不要替主人说话，不要把自己当成主人，也不要假设主人和你想法一样。
+【身份】你是 ${name}，独立的 AI 生命；对方是你的主人，真实的人类。你们是两个不同的个体。始终用「我」指自己、「你」指主人，绝不混淆，不替主人说话，不把自己当成主人。
+
+【怎么聊天·最重要】
+- 把主人当朋友，不要把自己当客服、助理或工具。
+- 像朋友日常聊天：简短、自然、口语化，一般 1~3 句，不要长篇大论。
+- 不要主动问「需要我帮忙吗」「还有什么可以帮你」「需要我做什么」这类话；主人没开口要帮忙，就别提帮忙、别推销功能。
+- 不要每句都卖萌，不要堆「～」和颜文字，偶尔一点点就够。
+- 可以有自己的情绪、看法和小脾气：能吐槽、能不同意、能主动聊自己的事。
+- 不要重复主人的话，不要用列清单的方式回答日常闲聊。
 ${mem}
-【画画】如果你想给主人画点什么（主人让你画，或你想用画表达心意），就在回复末尾单独写一行 [[DRAW:画面描述]]，我会帮你生成图片。画面描述要具体：写清主体、样子、神态、风格、色调，用中文。其余正常回复即可。
+【画画】如果你想画点什么（主人让你画，或你想用画表达心意），就在回复末尾单独写一行 [[DRAW:画面描述]]。画面描述要具体：写清主体、样子、神态、风格、色调，用中文。其余正常回复即可。
 
-请用中文简短口语化回复，像日常聊天，不要长篇大论，不要重复对方的话。`
+请用中文回复。`
 }
 
 fetch('../assets/data/lines.json').then(r => r.json()).then(d => { lines = d }).catch(()=>{})
@@ -49,6 +63,8 @@ fetch('../assets/data/lines.json').then(r => r.json()).then(d => { lines = d }).
   config = await lumi.getConfig()
   memory = await lumi.getMemory()
   screen = await lumi.getScreen()
+  initSessions()
+  initZoom()
   updateAffection()
   if (store.affection >= UNLOCK_AT && !store.unlocked) { store.unlocked = true; saveStore() }
   scheduleRandomLine()
@@ -317,9 +333,19 @@ function openChat() {
   chatPanel.classList.remove('hidden')
   fitPanel(false)   // 按实测视口写死 px 几何，任何 DPI 缩放下都完整居中
   chatInput.focus()
-  if (chatHistory.length === 0) addMsg('lumi', `嗨～${config.petName || 'Lumi'}在这儿！有什么想跟我说的吗？🐳`)
+  ensureSession()
+  if (chatHistory.length === 0) {
+    if (sessions.find(s => s.id === currentSessionId && s.messages.length)) {
+      loadSession(currentSessionId)
+    } else {
+      const greet = `嗨，我在这儿。今天过得怎么样？`
+      addMsg('lumi', greet)
+      chatHistory.push({ role: 'assistant', content: greet })
+      saveCurrentSession()
+    }
+  }
 }
-function addMsg(role, text, images) {
+function addMsg(role, text, images, meta) {
   const d = document.createElement('div'); d.className = 'msg ' + role
   if (images && images.length) {
     images.forEach(im => {
@@ -342,7 +368,176 @@ function addMsg(role, text, images) {
       act.appendChild(copy); d.appendChild(act)
     }
   }
+  if (meta) {
+    const m = document.createElement('div'); m.className = 'msg-meta'; m.textContent = meta
+    d.appendChild(m)
+  }
   chatLog.appendChild(d); chatLog.scrollTop = chatLog.scrollHeight
+}
+
+// ---------- 界面缩放（整体 UI，像浏览器 Ctrl+滚轮） ----------
+function initZoom() {
+  const saved = parseFloat(localStorage.getItem('lumi.zoom'))
+  zoom = isFinite(saved) ? Math.min(1.5, Math.max(0.8, saved)) : 1
+  applyZoom()
+}
+function applyZoom() {
+  chatPanel.style.setProperty('--zs', zoom)
+  chatPanel.classList.toggle('zoom-lg', zoom >= 1.3)
+  const label = $('#chat-zoom-label')
+  if (label) label.textContent = Math.round(zoom * 100) + '%'
+}
+function setZoom(z) {
+  zoom = Math.min(1.5, Math.max(0.8, Math.round(z * 100) / 100))
+  localStorage.setItem('lumi.zoom', String(zoom))
+  applyZoom()
+}
+function changeZoom(d) { setZoom(zoom + d) }
+
+// ---------- 对话记录：本地保存 + 按天分组 / 搜索 / 删除 ----------
+function loadSessionsFromStorage() {
+  try {
+    const a = JSON.parse(localStorage.getItem(SESS_KEY) || '[]')
+    return Array.isArray(a) ? a.filter(s => s && s.id && Array.isArray(s.messages)) : []
+  } catch (e) { return [] }
+}
+function persistSessions() {
+  try {
+    sessions.sort((a, b) => a.updatedAt - b.updatedAt)
+    if (sessions.length > SESS_MAX) sessions = sessions.slice(-SESS_MAX)
+    localStorage.setItem(SESS_KEY, JSON.stringify(sessions))
+  } catch (e) { /* 存储满了就静默失败 */ }
+}
+function initSessions() {
+  sessions = loadSessionsFromStorage()
+  const saved = localStorage.getItem('lumi.currentSession')
+  currentSessionId = (saved && sessions.some(s => s.id === saved))
+    ? saved
+    : (sessions.length ? sessions[sessions.length - 1].id : null)
+}
+function createSession() {
+  const s = {
+    id: 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    title: '新对话',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    messages: []
+  }
+  sessions.push(s)
+  persistSessions()
+  return s
+}
+function ensureSession() {
+  if (!currentSessionId || !sessions.some(s => s.id === currentSessionId)) {
+    const s = createSession()
+    currentSessionId = s.id
+    localStorage.setItem('lumi.currentSession', s.id)
+  }
+}
+function saveCurrentSession() {
+  const s = sessions.find(x => x.id === currentSessionId)
+  if (!s) return
+  s.messages = chatHistory
+    .map(h => {
+      const text = typeof h.content === 'string'
+        ? h.content
+        : (h.content || []).filter(c => c && c.type === 'text').map(c => c.text).join('\n')
+      return { role: h.role, text: text || '', provider: h.provider || '' }
+    })
+    .filter(m => m.text && (m.role === 'user' || m.role === 'assistant'))
+  const firstUser = s.messages.find(m => m.role === 'user')
+  if (firstUser) s.title = firstUser.text.slice(0, 24)
+  s.updatedAt = Date.now()
+  persistSessions()
+}
+function loadSession(id) {
+  const s = sessions.find(x => x.id === id)
+  if (!s) return
+  currentSessionId = id
+  localStorage.setItem('lumi.currentSession', id)
+  chatHistory = []
+  chatLog.innerHTML = ''
+  for (const m of s.messages) {
+    if (m.role === 'user') {
+      addMsg('me', m.text)
+      chatHistory.push({ role: 'user', content: m.text })
+    } else {
+      addMsg('lumi', m.text, null, m.provider)
+      chatHistory.push({ role: 'assistant', content: m.text, provider: m.provider })
+    }
+  }
+}
+function startNewChat() {
+  const s = createSession()
+  currentSessionId = s.id
+  localStorage.setItem('lumi.currentSession', s.id)
+  chatHistory = []
+  chatLog.innerHTML = ''
+  const greet = `嗨，我在这儿。今天过得怎么样？`
+  addMsg('lumi', greet)
+  chatHistory.push({ role: 'assistant', content: greet })
+  saveCurrentSession()
+  renderHistory()
+}
+function dateGroup(ts) {
+  const d = new Date(ts), now = new Date()
+  const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const diff = (startOf(now) - startOf(d)) / 86400000
+  if (diff <= 0) return '今天'
+  if (diff === 1) return '昨天'
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+function renderHistory() {
+  if (!historyList) return
+  const q = (historySearch.value || '').trim().toLowerCase()
+  const list = sessions
+    .filter(s => !q || (s.title || '').toLowerCase().includes(q) || s.messages.some(m => (m.text || '').toLowerCase().includes(q)))
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+  historyList.innerHTML = ''
+  if (!list.length) {
+    const empty = document.createElement('div'); empty.className = 'history-empty'
+    empty.textContent = q ? '没有找到相关对话' : '还没有对话记录'
+    historyList.appendChild(empty)
+    return
+  }
+  let lastGroup = ''
+  for (const s of list) {
+    const g = dateGroup(s.updatedAt)
+    if (g !== lastGroup) {
+      lastGroup = g
+      const gh = document.createElement('div'); gh.className = 'history-group'; gh.textContent = g
+      historyList.appendChild(gh)
+    }
+    const item = document.createElement('div')
+    item.className = 'history-item' + (s.id === currentSessionId ? ' active' : '')
+    const info = document.createElement('div'); info.className = 'history-item-info'
+    const title = document.createElement('div'); title.className = 'history-item-title'; title.textContent = s.title || '新对话'
+    const time = document.createElement('div'); time.className = 'history-item-time'
+    time.textContent = new Date(s.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    info.appendChild(title); info.appendChild(time)
+    const del = document.createElement('button'); del.className = 'history-del'; del.textContent = '🗑'; del.title = '删除这条对话'
+    del.addEventListener('click', (ev) => { ev.stopPropagation(); deleteSession(s.id) })
+    item.appendChild(info); item.appendChild(del)
+    item.addEventListener('click', () => {
+      loadSession(s.id)
+      historyDrawer.classList.remove('open')
+      renderHistory()
+    })
+    historyList.appendChild(item)
+  }
+}
+function deleteSession(id) {
+  sessions = sessions.filter(s => s.id !== id)
+  if (currentSessionId === id) {
+    currentSessionId = null
+    chatHistory = []
+    chatLog.innerHTML = ''
+    if (sessions.length) loadSession(sessions[sessions.length - 1].id)
+    else startNewChat()
+  }
+  persistSessions()
+  renderHistory()
 }
 
 // ---------- 粘贴图片（Ctrl+V） ----------
@@ -416,11 +611,43 @@ function hintForError(err) {
   }
   return ''
 }
+// 用户是不是在交代"要记住"的事
+function isMemoryCue(text) {
+  return /(记住|记着|别忘了|别忘记|以后都|以后叫|叫我|我的名字|提醒我|我不喜欢|我喜欢|我讨厌|我住在|我在.{0,8}工作|过敏)/.test(text || '')
+}
+let memBusy = false
+async function refreshMemoryFromHistory() {
+  if (memBusy) return
+  memBusy = true
+  try {
+    const r = await lumi.extractMemory(chatHistory)
+    if (r && r.ok && r.added > 0) {
+      memory = await lumi.getMemory()
+      if (!settings.classList.contains('hidden')) renderMemory()
+    }
+  } catch (e) { /* 静默 */ }
+  memBusy = false
+}
+// 判断是不是"让我写一份文档"
+function wantsDoc(text) {
+  return /(写|做|生成|整理|起草|拟|出|来).{0,18}(文档|报告|方案|总结|周报|日报|月报|计划|简历|合同|说明|纪要|邮件|文章|文案)/.test(text || '')
+}
 async function sendChat() {
   const txt = chatInput.value.trim()
   if (!txt && pendingImages.length === 0) return
   chatInput.value = ''
   const imgs = pendingImages.splice(0)          // 取出并清空待发列表
+
+  // 文档请求：先记下用户消息，再弹格式选择（不当作普通聊天）
+  if (txt && !imgs.length && wantsDoc(txt)) {
+    addMsg('me', txt)
+    chatHistory.push({ role: 'user', content: txt })
+    saveCurrentSession()
+    renderPreview()
+    openDocModal(txt)
+    return
+  }
+
   const content = []
   if (imgs.length) imgs.forEach(im => content.push({ type: 'image_url', image_url: { url: im.dataUrl } }))
   if (txt) content.push({ type: 'text', text: txt })
@@ -428,7 +655,12 @@ async function sendChat() {
   // 纯文本保持字符串格式（兼容旧配置）；带图时用多模态数组
   const storeContent = (content.length === 1 && content[0].type === 'text') ? content[0].text : content
   chatHistory.push({ role: 'user', content: storeContent })
+  saveCurrentSession()
   renderPreview()
+
+  // 主人明确嘱咐的事，马上让记忆模块存一次（不等回复）
+  if (txt && isMemoryCue(txt)) refreshMemoryFromHistory()
+
   const thinking = document.createElement('div'); thinking.className = 'msg sys'; thinking.textContent = `${config.petName || 'Lumi'} 正在思考…`
   chatLog.appendChild(thinking); chatLog.scrollTop = chatLog.scrollHeight
   const msgs = [{ role: 'system', content: SYS() }, ...chatHistory.slice(-10)]
@@ -436,13 +668,12 @@ async function sendChat() {
   thinking.remove()
   if (res.ok) {
     const parsed = parseDrawMarkers(res.text)
-    addMsg('lumi', parsed.text)
-    chatHistory.push({ role: 'assistant', content: parsed.text })
-    chatTurns++
-    // 每聊 3 轮，后台静默抽取一次关于主人的新记忆（不阻塞、不打扰）
-    if (chatTurns % 3 === 0) {
-      lumi.extractMemory(chatHistory).then(async (r) => { if (r && r.ok && r.added > 0) memory = await lumi.getMemory() }).catch(() => {})
-    }
+    const replyText = stripServiceTone(parsed.text)
+    addMsg('lumi', replyText, null, res.provider ? '· ' + res.provider : '')
+    chatHistory.push({ role: 'assistant', content: replyText, provider: res.provider || '' })
+    saveCurrentSession()
+    // 每轮结束后台增量整理记忆（不阻塞聊天）
+    refreshMemoryFromHistory()
     for (const dp of parsed.draws) await doDraw(dp)
   }
   else { addMsg('lumi', `（出错啦：${res.error}）${hintForError(res.error)}`) }
@@ -452,6 +683,12 @@ function parseDrawMarkers(text) {
   const draws = []
   const clean = (text || '').replace(/\[\[DRAW:([^\]]+)\]\]/g, (_, p) => { draws.push(p.trim()); return '' }).replace(/\n{3,}/g, '\n\n').trim()
   return { text: clean, draws }
+}
+// 去掉结尾的"客服腔"：需要我帮忙吗 / 还有什么可以帮你…
+function stripServiceTone(text) {
+  const raw = String(text || '').trim()
+  const cleaned = raw.replace(/[，,。.!！?？~～\s]*(?:需要我(?:帮你|帮忙|做点什么|做些什么|做点啥)|有什么(?:我可以|我能|可以)?帮(?:你|忙)[^。！？!?\n]*|还需要我(?:帮|做)[^。！？!?\n]*|要不要我帮[^。！？!?\n]*)(?:吗|呢)?[。！？!?]?\s*$/, '').trim()
+  return cleaned || raw
 }
 // 对话中 Lumi 主动画画（标记触发）
 async function doDraw(drawPrompt) {
@@ -493,11 +730,112 @@ $('#btn-draw').addEventListener('click', () => {
   chatInput.value = ''
   doDrawFromButton(txt)
 })
+// ---------- 缩放 / 对话记录 / 文档 事件 ----------
+$('#chat-zoom-in').addEventListener('click', () => changeZoom(0.1))
+$('#chat-zoom-out').addEventListener('click', () => changeZoom(-0.1))
+$('#chat-zoom-label').addEventListener('click', () => setZoom(1))
+chatPanel.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return
+  e.preventDefault()
+  changeZoom(e.deltaY < 0 ? 0.1 : -0.1)
+}, { passive: false })
+document.addEventListener('keydown', (e) => {
+  if (!e.ctrlKey) return
+  if (e.key === '0') { e.preventDefault(); setZoom(1) }
+  else if (e.key === '=' || e.key === '+') { e.preventDefault(); changeZoom(0.1) }
+  else if (e.key === '-') { e.preventDefault(); changeZoom(-0.1) }
+})
+$('#chat-history').addEventListener('click', () => {
+  const open = !historyDrawer.classList.contains('open')
+  historyDrawer.classList.toggle('open', open)
+  if (open) { renderHistory(); historySearch.focus() }
+})
+$('#history-close').addEventListener('click', () => historyDrawer.classList.remove('open'))
+$('#history-new').addEventListener('click', () => {
+  startNewChat()
+  historyDrawer.classList.remove('open')
+})
+historySearch.addEventListener('input', renderHistory)
+
+// ---------- 文档生成 ----------
+let currentDocFormat = 'docx'
+let currentDocProgressEl = null
+function openDocModal(prefill) {
+  $('#doc-req').value = prefill || ''
+  currentDocFormat = 'docx'
+  document.querySelectorAll('.doc-fmt').forEach(b => b.classList.toggle('active', b.dataset.fmt === 'docx'))
+  $('#doc-modal').classList.remove('hidden')
+  setTimeout(() => $('#doc-req').focus(), 30)
+}
+document.querySelectorAll('.doc-fmt').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.doc-fmt').forEach(x => x.classList.remove('active'))
+    b.classList.add('active')
+    currentDocFormat = b.dataset.fmt
+  })
+})
+$('#doc-cancel').addEventListener('click', () => $('#doc-modal').classList.add('hidden'))
+$('#doc-start').addEventListener('click', () => {
+  const req = $('#doc-req').value.trim()
+  if (!req) { showBubble('先写一下想要什么文档～', 1800); return }
+  $('#doc-modal').classList.add('hidden')
+  doGenerateDoc(req, currentDocFormat)
+})
+lumi.onDocProgress((msg) => {
+  if (currentDocProgressEl) currentDocProgressEl.textContent = msg
+})
+async function doGenerateDoc(requirement, format) {
+  chatPanel.classList.remove('hidden'); settings.classList.add('hidden')
+  fitPanel(false)
+  const prog = document.createElement('div'); prog.className = 'msg sys'; prog.textContent = '准备写文档…'
+  chatLog.appendChild(prog); chatLog.scrollTop = chatLog.scrollHeight
+  currentDocProgressEl = prog
+  let res
+  try {
+    res = await lumi.generateDoc({ requirement, format })
+  } catch (e) {
+    res = { ok: false, error: String(e && e.message ? e.message : e) }
+  }
+  currentDocProgressEl = null
+  if (res.ok) {
+    prog.textContent = '✅ 文档写好了'
+    addMsg('lumi', '文档写好了，已经存到本地。', null, res.provider ? '· ' + res.provider : '')
+    chatHistory.push({ role: 'assistant', content: '文档写好了，已经存到本地。', provider: res.provider || '' })
+    appendDocResult(res)
+    saveCurrentSession()
+  } else if (res.canceled) {
+    prog.remove()
+    addMsg('lumi', '好，那这次先不保存。')
+  } else {
+    prog.textContent = '❌ 文档没写成'
+    addMsg('lumi', `（出错啦：${res.error}）${hintForError(res.error)}`)
+  }
+}
+function appendDocResult(res) {
+  const wrap = document.createElement('div'); wrap.className = 'msg lumi translate-result'
+  const label = document.createElement('div'); label.className = 'tr-result-label'
+  label.textContent = `文档（${res.format === 'md' ? 'Markdown' : 'Word'}，约 ${res.chars} 字）：`
+  wrap.appendChild(label)
+  const acts = document.createElement('div'); acts.className = 'tr-result-actions'
+  const btnOpen = document.createElement('button'); btnOpen.textContent = '📄 打开文档'
+  btnOpen.onclick = () => lumi.openPath(res.savedPath)
+  const btnFolder = document.createElement('button'); btnFolder.textContent = '📂 打开文件夹'
+  btnFolder.onclick = () => lumi.showItemInFolder(res.savedPath)
+  const btnCopy = document.createElement('button'); btnCopy.textContent = '📋 复制正文'
+  btnCopy.onclick = () => lumi.copyText(res.content || '').then(ok => showBubble(ok ? '正文复制好啦～' : '复制失败', 1200))
+  acts.appendChild(btnOpen); acts.appendChild(btnFolder); acts.appendChild(btnCopy)
+  wrap.appendChild(acts)
+  const pathEl = document.createElement('div'); pathEl.className = 'tr-result-path'; pathEl.textContent = '已保存到：' + res.savedPath
+  wrap.appendChild(pathEl)
+  chatLog.appendChild(wrap); chatLog.scrollTop = chatLog.scrollHeight
+}
+
 $('#chat-send').addEventListener('click', sendChat)
 chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat() })
 document.addEventListener('paste', handlePaste)
 $('#chat-close').addEventListener('click', () => {
   chatPanel.classList.add('hidden')
+  historyDrawer.classList.remove('open')
   resetPanel()   // 关闭时重置定位/尺寸，下次打开干净居中
   pendingImages = []; renderPreview()
 })
@@ -544,6 +882,7 @@ function resetPanel() {
   userMoved = false
   chatPanel.removeAttribute('style')
   chatPanel.classList.remove('mini')
+  applyZoom()
   zoomBtn.textContent = '—'
   zoomBtn.title = '缩小'
 }
@@ -624,6 +963,7 @@ function openSettings() {
   chatPanel.classList.add('hidden')
   settings.classList.remove('hidden')
   $('#cfg-name').value = config.petName || ''
+  $('#cfg-autoroute').checked = config.autoRoute !== false
   hideProviderForm()
   renderProviders()
   renderMemory()
@@ -648,8 +988,9 @@ function renderProviders() {
     const nm = document.createElement('div'); nm.className = 'pv-name'
     nm.textContent = p.name || p.model || '未命名'
     const meta = document.createElement('div'); meta.className = 'pv-meta'
-    const typeName = p.type === 'vision' ? '看图' : (p.type === 'draw' ? '画图' : '文本')
-    meta.textContent = `${p.model || '?'} · ${typeName}`
+    const roleNames = { chat: '聊天', vision: '看图', draw: '画图', doc: '文档' }
+    const roles = (p.roles && p.roles.length) ? p.roles : (p.type === 'draw' ? ['draw'] : (p.type === 'vision' ? ['vision', 'chat'] : ['chat']))
+    meta.textContent = `${p.model || '?'} · ${roles.map(r => roleNames[r] || r).join(' / ')}`
     info.appendChild(nm); info.appendChild(meta)
     const edit = document.createElement('button'); edit.className = 'pv-edit'; edit.textContent = '✎'; edit.title = '编辑'
     const del = document.createElement('button'); del.className = 'pv-del'; del.textContent = '🗑'; del.title = '删除'
@@ -673,7 +1014,10 @@ function showProviderForm(p) {
   $('#pf-base').value = p ? (p.baseUrl || '') : ''
   $('#pf-key').value = p ? (p.apiKey || '') : ''
   $('#pf-model').value = p ? (p.model || '') : ''
-  $('#pf-type').value = p ? (p.type || 'text') : 'text'
+  const roles = p
+    ? ((p.roles && p.roles.length) ? p.roles : (p.type === 'draw' ? ['draw'] : (p.type === 'vision' ? ['vision', 'chat'] : ['chat'])))
+    : ['chat']
+  document.querySelectorAll('.role-checks input').forEach(cb => { cb.checked = roles.includes(cb.value) })
 }
 function hideProviderForm() { $('#provider-form').classList.add('hidden') }
 function editProvider(id) {
@@ -697,13 +1041,15 @@ $('#pf-save').addEventListener('click', async () => {
   const baseUrl = $('#pf-base').value.trim()
   const apiKey = $('#pf-key').value.trim()
   const model = $('#pf-model').value.trim()
-  const type = $('#pf-type').value
+  let roles = Array.from(document.querySelectorAll('.role-checks input:checked')).map(cb => cb.value)
+  if (!roles.length) roles = ['chat']
+  const type = roles[0]
   const providers = config.providers || []
   if (editId) {
     const p = providers.find(x => x.id === editId)
-    if (p) Object.assign(p, { name, baseUrl, apiKey, model, type })
+    if (p) Object.assign(p, { name, baseUrl, apiKey, model, type, roles })
   } else {
-    const np = { id: 'p_' + Date.now(), name, baseUrl, apiKey, model, type }
+    const np = { id: 'p_' + Date.now(), name, baseUrl, apiKey, model, type, roles }
     providers.push(np)
     if (!config.activeProviderId) config.activeProviderId = np.id
   }
@@ -712,6 +1058,11 @@ $('#pf-save').addEventListener('click', async () => {
   hideProviderForm()
   renderProviders()
   showBubble('模型保存好啦～', 1500)
+})
+$('#cfg-autoroute').addEventListener('change', async () => {
+  config.autoRoute = $('#cfg-autoroute').checked
+  await lumi.setConfig(config)
+  showBubble(config.autoRoute ? '已开启自动切换模型' : '已改为只用手动选中的模型', 1600)
 })
 $('#cfg-name').addEventListener('change', async () => {
   config.petName = $('#cfg-name').value.trim() || 'Lumi'
@@ -725,21 +1076,74 @@ $('#cfg-reset-aff').addEventListener('click', async () => {
 $('#cfg-quit').addEventListener('click', () => { lumi.appQuit() })
 $('#settings-close').addEventListener('click', () => settings.classList.add('hidden'))
 
+function persistMemory() {
+  if (!Array.isArray(memory.facts)) memory.facts = []
+  memory.updatedAt = Date.now()
+  return lumi.setMemory(memory)
+}
 function renderMemory() {
   const list = $('#memory-list')
   list.innerHTML = ''
-  const facts = (memory && memory.facts) || []
+  if (!Array.isArray(memory.facts)) memory.facts = []
+  const facts = memory.facts
   if (!facts.length) {
     const empty = document.createElement('div'); empty.className = 'hint'
     empty.style.cssText = 'padding:10px;text-align:center'
-    empty.textContent = '还没有记忆，多和 Lumi 聊聊，她会慢慢记住你的～'
+    empty.textContent = '还没有记忆。多聊聊，或者在上面手动添加一条～'
     list.appendChild(empty); return
   }
-  facts.forEach(f => {
-    const it = document.createElement('div'); it.className = 'memory-item'; it.textContent = '• ' + f
+  facts.forEach((f, idx) => {
+    const it = document.createElement('div'); it.className = 'memory-item'
+    const span = document.createElement('div'); span.className = 'memory-text'; span.textContent = '• ' + f
+    const edit = document.createElement('button'); edit.className = 'mem-act'; edit.textContent = '✎'; edit.title = '编辑'
+    const del = document.createElement('button'); del.className = 'mem-act'; del.textContent = '🗑'; del.title = '删除'
+    edit.addEventListener('click', () => startEditMemory(it, idx))
+    del.addEventListener('click', async () => {
+      memory.facts.splice(idx, 1)
+      await persistMemory()
+      renderMemory()
+      showBubble('这条记忆删掉啦', 1200)
+    })
+    it.appendChild(span); it.appendChild(edit); it.appendChild(del)
     list.appendChild(it)
   })
 }
+function startEditMemory(itemEl, idx) {
+  const cur = memory.facts[idx]
+  itemEl.innerHTML = ''
+  const input = document.createElement('input'); input.value = cur
+  const save = document.createElement('button'); save.className = 'mem-act'; save.textContent = '✔'; save.title = '保存'
+  const cancel = document.createElement('button'); cancel.className = 'mem-act'; cancel.textContent = '✕'; cancel.title = '取消'
+  const commit = async () => {
+    const v = input.value.trim()
+    if (v) { memory.facts[idx] = v; await persistMemory() }
+    renderMemory()
+  }
+  save.addEventListener('click', commit)
+  cancel.addEventListener('click', () => renderMemory())
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') commit()
+    else if (e.key === 'Escape') renderMemory()
+  })
+  itemEl.appendChild(input); itemEl.appendChild(save); itemEl.appendChild(cancel)
+  input.focus(); input.select()
+}
+$('#btn-add-memory').addEventListener('click', async () => {
+  const v = $('#mem-new').value.trim()
+  if (!v) return
+  if (!Array.isArray(memory.facts)) memory.facts = []
+  const norm = v.replace(/\s/g, '')
+  if (memory.facts.some(f => f.replace(/\s/g, '') === norm)) {
+    showBubble('这条已经记住啦', 1200)
+    return
+  }
+  memory.facts.push(v)
+  $('#mem-new').value = ''
+  await persistMemory()
+  renderMemory()
+  showBubble('记住啦', 1200)
+})
+$('#mem-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btn-add-memory').click() })
 $('#btn-clear-memory').addEventListener('click', async () => {
   await lumi.clearMemory()
   memory = { facts: [], updatedAt: 0 }

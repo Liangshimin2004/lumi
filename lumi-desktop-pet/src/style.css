@@ -302,3 +302,145 @@ button.primary { background: #4f8cff; color: #fff; }
 .memory-block { margin-top: 10px; }
 .memory-list { max-height: 120px; overflow-y: auto; background: #fafbff; border: 1px solid #eee; border-radius: 8px; padding: 6px 8px; }
 .memory-item { font-size: 11px; color: #555; padding: 2px 0; line-height: 1.5; }
+
+/* ================= 新增：聊天整体缩放（--zs 由 renderer 设置） ================= */
+.chat-panel { --zs: 1; }
+.chat-panel .chat-head {
+  padding: calc(8px * var(--zs)) calc(10px * var(--zs));
+  font-size: calc(13px * var(--zs));
+  gap: calc(4px * var(--zs));
+}
+.chat-panel .chat-head .x { font-size: calc(20px * var(--zs)); }
+.chat-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head-actions { flex-shrink: 0; }
+.zoom-label {
+  font-size: 10px; min-width: 28px; text-align: center;
+  color: #fff; opacity: .9; cursor: pointer; user-select: none;
+}
+.chat-panel .head-icon-btn { font-size: calc(16px * var(--zs)); padding: 0 calc(3px * var(--zs)); }
+.chat-panel .chat-log {
+  padding: calc(10px * var(--zs));
+  font-size: calc(13px * var(--zs));
+  gap: calc(8px * var(--zs));
+}
+.chat-panel .msg {
+  padding: calc(6px * var(--zs)) calc(10px * var(--zs));
+  border-radius: calc(10px * var(--zs));
+}
+.chat-panel .msg.sys { font-size: calc(11px * var(--zs)); }
+.chat-panel .msg-copy, .chat-panel .msg-img-save { font-size: calc(12px * var(--zs)); }
+.chat-panel .msg-img { max-height: calc(180px * var(--zs)); }
+.chat-panel .chat-input-row { padding: calc(8px * var(--zs)); gap: calc(6px * var(--zs)); }
+.chat-panel .chat-input-row input {
+  font-size: calc(13px * var(--zs));
+  padding: calc(6px * var(--zs)) calc(10px * var(--zs));
+}
+.chat-panel .chat-input-row button {
+  font-size: calc(13px * var(--zs));
+  padding: calc(6px * var(--zs)) calc(12px * var(--zs));
+}
+.chat-panel .file-btn { font-size: calc(16px * var(--zs)); padding: 0 calc(10px * var(--zs)); }
+.chat-panel .chat-hint {
+  font-size: calc(10px * var(--zs));
+  padding: calc(2px * var(--zs)) calc(10px * var(--zs)) calc(8px * var(--zs));
+}
+.chat-panel .tr-result-label { font-size: calc(11px * var(--zs)); }
+.chat-panel .tr-result-body { font-size: calc(12px * var(--zs)); max-height: calc(160px * var(--zs)); }
+.chat-panel .tr-result-actions button { font-size: calc(11px * var(--zs)); }
+.chat-panel .tr-result-path { font-size: calc(10px * var(--zs)); }
+
+/* ================= 新增：对话记录抽屉 ================= */
+.history-drawer {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 78%;
+  background: #fff; z-index: 70;
+  display: flex; flex-direction: column;
+  transform: translateX(-102%);
+  transition: transform .22s ease;
+  box-shadow: 4px 0 18px rgba(0,0,0,.18);
+  pointer-events: none;
+}
+.history-drawer.open { transform: translateX(0); pointer-events: auto; }
+.history-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 10px; color: #fff; font-size: 12px; font-weight: bold;
+  background: linear-gradient(90deg, #6bb6ff, #4f8cff);
+}
+.history-head-actions { display: flex; gap: 6px; align-items: center; }
+.history-head .mini-btn {
+  background: rgba(255,255,255,.18); color: #fff;
+  border-color: rgba(255,255,255,.55); font-size: 11px; padding: 2px 6px;
+}
+.history-head .x { font-size: 18px; }
+.history-search {
+  margin: 8px 8px 4px; padding: 6px 8px;
+  border: 1px solid #ddd; border-radius: 8px;
+  font-size: 12px; outline: none;
+}
+.history-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 6px 8px; }
+.history-group { font-size: 10px; color: #999; padding: 6px 4px 2px; }
+.history-item {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer;
+}
+.history-item:hover { background: #eef5ff; }
+.history-item.active { background: #e3efff; }
+.history-item-info { flex: 1; min-width: 0; }
+.history-item-title {
+  font-size: 12px; color: #333;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.history-item-time { font-size: 9px; color: #aaa; }
+.history-del { border: none; background: none; cursor: pointer; font-size: 12px; color: #bbb; padding: 2px; }
+.history-del:hover { color: #ff6b6b; }
+.history-empty { font-size: 11px; color: #aaa; text-align: center; padding: 16px; }
+
+/* ================= 新增：模型用途 / 记忆编辑 / 文档弹窗 ================= */
+.auto-route {
+  display: flex; align-items: center; gap: 6px;
+  padding: 2px 12px 6px; font-size: 11px; color: #555;
+}
+.auto-route input { width: auto; margin: 0; }
+.role-label { font-size: 11px; color: #666; padding: 2px 0; }
+.role-checks {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px;
+  font-size: 12px; color: #444;
+}
+.role-checks label { display: flex; align-items: center; gap: 4px; }
+.role-checks input { width: auto; margin: 0; }
+
+.memory-add-row { display: flex; gap: 6px; padding: 0 8px 6px; }
+.memory-add-row input {
+  flex: 1; min-width: 0; padding: 5px 8px;
+  border: 1px solid #ddd; border-radius: 8px; font-size: 11px; outline: none;
+}
+.memory-item { display: flex; align-items: flex-start; gap: 6px; }
+.memory-text { flex: 1; min-width: 0; word-break: break-word; }
+.memory-item input {
+  flex: 1; min-width: 0; font-size: 11px; padding: 2px 4px;
+  border: 1px solid #cfe0ff; border-radius: 4px; outline: none;
+}
+.mem-act { border: none; background: none; cursor: pointer; font-size: 11px; padding: 0 2px; color: #9bb; }
+.mem-act:hover { color: #4f8cff; }
+
+.doc-req {
+  width: 100%; height: 80px; resize: none;
+  padding: 8px; border: 1px solid #ddd; border-radius: 8px;
+  font-size: 12px; font-family: inherit; outline: none;
+  margin-bottom: 8px;
+}
+.chat-panel .msg-meta { font-size: calc(9px * var(--zs)); color: #a0aec0; margin-top: 2px; }
+
+/* 文档格式按钮 & 设置标签不换行 */
+.doc-fmt {
+  flex: 1; min-width: 56px; padding: 6px 0;
+  border: 1px solid #ddd; background: #fff; border-radius: 8px;
+  cursor: pointer; font-size: 12px; color: #555;
+}
+.doc-fmt.active { background: #4f8cff; color: #fff; border-color: #4f8cff; }
+.providers-label span { flex: 1; min-width: 0; }
+.providers-label .mini-btn { flex-shrink: 0; white-space: nowrap; }
+
+/* 高倍缩放时给聊天区让位，并防止按钮/发送键换行 */
+.chat-panel.zoom-lg .chat-hint { display: none; }
+.chat-panel .chat-input-row button { white-space: nowrap; flex-shrink: 0; }
+.chat-panel .file-btn { font-size: calc(14px * var(--zs)); padding: 0 calc(6px * var(--zs)); }

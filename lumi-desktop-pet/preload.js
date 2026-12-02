@@ -17,10 +17,13 @@ contextBridge.exposeInMainWorld('lumi', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   setConfig: (cfg) => ipcRenderer.invoke('config:set', cfg),
   // AI 对话
-  chat: (messages) => ipcRenderer.invoke('ai:chat', messages),
+  chat: (messages, opts) => ipcRenderer.invoke('ai:chat', messages, opts),
   // 文件翻译
   translateFile: (payload) => ipcRenderer.invoke('file:translate', payload),
   onTranslateProgress: (cb) => ipcRenderer.on('translate:progress', (e, msg) => cb(msg)),
+  // 生成文档
+  generateDoc: (payload) => ipcRenderer.invoke('doc:generate', payload),
+  onDocProgress: (cb) => ipcRenderer.on('doc:progress', (e, msg) => cb(msg)),
   // 画画
   drawImage: (prompt) => ipcRenderer.invoke('ai:draw', prompt),
   saveImage: (payload) => ipcRenderer.invoke('save-image', payload),

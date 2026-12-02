@@ -36,9 +36,13 @@
   <!-- 对话面板 -->
   <div id="chat-panel" class="chat-panel hidden">
     <div class="chat-head">
-      <span>和 Lumi 聊天</span>
+      <button id="chat-history" class="head-icon-btn" title="对话记录">☰</button>
+      <span class="chat-title">和 Lumi 聊天</span>
       <div class="chat-head-actions">
-        <button id="chat-zoom" class="head-icon-btn" title="缩小">—</button>
+        <button id="chat-zoom-out" class="head-icon-btn" title="缩小界面">−</button>
+        <span id="chat-zoom-label" class="zoom-label" title="点击恢复 100%">100%</span>
+        <button id="chat-zoom-in" class="head-icon-btn" title="放大界面">＋</button>
+        <button id="chat-zoom" class="head-icon-btn" title="缩小到迷你模式">—</button>
         <button id="chat-close" class="x">×</button>
       </div>
     </div>
@@ -47,12 +51,25 @@
     <div class="chat-input-row">
       <button id="btn-file" class="file-btn" title="选择文件翻译（.txt/.md/.docx/.pdf）">📎</button>
       <button id="btn-draw" class="file-btn" title="让 Lumi 画点什么（🎨）">🎨</button>
-      <input id="chat-input" type="text" placeholder="说点什么…（Enter 发送，可粘贴图片/文件，🎨 让她画画）" />
+      <input id="chat-input" type="text" placeholder="说点什么…（Enter 发送，可粘贴图片/文件）" />
       <button id="chat-send">发送</button>
     </div>
     <input type="file" id="file-input" accept=".txt,.md,.docx,.pdf" style="display:none" />
-    <div class="chat-hint">💡 粘贴图片 Lumi 能看到；拖入/粘贴/📎 选择 .txt/.md/.docx/.pdf 可翻译并导出 Word</div>
+    <div class="chat-hint">💡 粘贴图片可看图；拖入/📎 .txt/.md/.docx/.pdf 翻译；说「写一份…文档」可直接生成</div>
     <div id="chat-resize" class="chat-resize" title="拖动调整聊天框大小"></div>
+
+    <!-- 对话记录抽屉 -->
+    <div id="history-drawer" class="history-drawer">
+      <div class="history-head">
+        <span>对话记录</span>
+        <div class="history-head-actions">
+          <button id="history-new" class="mini-btn">＋ 新对话</button>
+          <button id="history-close" class="x">×</button>
+        </div>
+      </div>
+      <input id="history-search" class="history-search" placeholder="搜索对话…" />
+      <div id="history-list" class="history-list"></div>
+    </div>
   </div>
 
   <!-- 翻译语言选择弹窗 -->
@@ -74,6 +91,23 @@
     </div>
   </div>
 
+  <!-- 生成文档弹窗 -->
+  <div id="doc-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-title">📝 让 Lumi 写文档</div>
+      <textarea id="doc-req" class="doc-req" placeholder="想让她写什么？例如：写一份这周的工作周报，包含完成事项、问题和下周计划"></textarea>
+      <div class="tr-label">输出格式：</div>
+      <div class="tr-langs">
+        <button class="doc-fmt active" data-fmt="docx">Word</button>
+        <button class="doc-fmt" data-fmt="md">Markdown</button>
+      </div>
+      <div class="row center">
+        <button id="doc-start" class="primary">开始写</button>
+        <button id="doc-cancel">取消</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 设置面板 -->
   <div id="settings" class="settings hidden">
     <div class="settings-head">
@@ -82,38 +116,49 @@
     </div>
     <div class="settings-body">
       <label>名字 <input id="cfg-name" type="text" /></label>
+
       <div class="providers-label">
-        <span>我的模型（点一下切换当前用哪个）</span>
+        <span>我的模型（点一下设为默认聊天模型）</span>
         <button id="btn-add-provider" class="mini-btn">＋ 添加</button>
       </div>
+      <label class="auto-route"><input id="cfg-autoroute" type="checkbox" checked /> 自动按任务切换模型（推荐）</label>
       <div id="provider-list" class="provider-list"></div>
+
       <div id="provider-form" class="provider-form hidden">
-        <input id="pf-name" placeholder="备注名，如：智谱-看图" />
+        <input id="pf-name" placeholder="备注名，如：智谱-画图" />
         <input id="pf-base" placeholder="Base URL，如 https://open.bigmodel.cn/api/paas/v4" />
         <input id="pf-key" type="password" placeholder="API Key" />
-        <input id="pf-model" placeholder="模型名，如 glm-4v-plus" />
-        <select id="pf-type">
-          <option value="text">纯文本模型</option>
-          <option value="vision">看图模型（视觉）</option>
-          <option value="draw">画图模型（文生图）</option>
-        </select>
+        <input id="pf-model" placeholder="模型名，如 glm-image" />
+        <div class="role-label">用途（可多选，Lumi 会按任务自动选）</div>
+        <div class="role-checks">
+          <label><input type="checkbox" value="chat" checked /> 聊天</label>
+          <label><input type="checkbox" value="vision" /> 看图</label>
+          <label><input type="checkbox" value="draw" /> 画图</label>
+          <label><input type="checkbox" value="doc" /> 文档/翻译</label>
+        </div>
         <div class="row">
           <button id="pf-save">保存</button>
           <button id="pf-cancel">取消</button>
         </div>
       </div>
+
       <div class="memory-block">
         <div class="providers-label">
           <span>🧠 长期记忆（Lumi 记住的关于你的事）</span>
           <button id="btn-clear-memory" class="mini-btn">清除</button>
         </div>
+        <div class="memory-add-row">
+          <input id="mem-new" placeholder="手动添加一条，如：主人养了一只猫" />
+          <button id="btn-add-memory" class="mini-btn">添加</button>
+        </div>
         <div id="memory-list" class="memory-list"></div>
       </div>
+
       <div class="row">
         <button id="cfg-reset-aff">重置好感度</button>
         <button id="cfg-quit">退出 Lumi</button>
       </div>
-      <p class="hint">想看图选「看图模型」填带 v/vl 的名；想让 Lumi 画画就加一个「画图」模型（智谱填 glm-image）；翻译支持 txt/md/docx/pdf，建议用较强模型。多家可同时保存，随时切换。</p>
+      <p class="hint">每个模型可勾多个用途：聊天、看图、画图、文档/翻译。开启自动切换后，Lumi 会按你当前要做的事挑合适的模型；关掉则只用你点选的那个。多个 Key 可同时保存、同时生效。</p>
     </div>
   </div>
 
